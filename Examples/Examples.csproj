@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 
+    All packages are published with matching versions. Set the RAS Version you wish to reference here. To see the latest available version
+     use the following command, which will give the latest release and available pre-release versions:
+     nuget search  -Source "https://www.hec.usace.army.mil/nexus/repository/ras-nuget-public/" -PreRelease
+      -->
+    <RASVersion>0.1.0.1678-dev</RASVersion>
+  </PropertyGroup>
+
+  <!-- This reference group contains all the dependencies of Ras.Process, the primary command line interface available in the distributed ras.exe -->
+  <ItemGroup>
+    <PackageReference Include="HEC.RAS.Ras.Core" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Ras.Engine" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Ras.Rendering" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Geospatial.Core" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Geospatial.IO" Version="$(RASVersion)" />
+    <!-- GDALAssist relies on the external library GDAL. Consult the readme for more information -->
+    <PackageReference Include="HEC.RAS.Geospatial.GDALAssist" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Geospatial.Rendering" Version="$(RASVersion)" />
+    </ItemGroup>
+
+  <!-- This reference group contains all the dependencies of Ras.Migration.Process, the command line interface available in the distributed migrate.exe -->
+  <ItemGroup>
+    <PackageReference Include="HEC.RAS.Ras.Mapper" Version="$(RASVersion)" />
+    <PackageReference Include="HEC.RAS.Ras.Migration" Version="$(RASVersion)" />
+  </ItemGroup>
+
+</Project>

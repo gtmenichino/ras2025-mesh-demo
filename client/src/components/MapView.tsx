@@ -370,6 +370,8 @@ export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMe
               fillOpacity: 0.15,
               color: 'transparent',
               weight: 0,
+              // Keep every perimeter vertex; default Leaflet simplification can flatten curves.
+              smoothFactor: 0,
             })}
           />
         ))}
@@ -384,6 +386,8 @@ export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMe
               fillOpacity: 0.2,
               color: '#2980b9',
               weight: 1,
+              // Keep every boundary vertex on polygons.
+              smoothFactor: 0,
             })}
           />
         ))}
@@ -396,6 +400,8 @@ export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMe
             style={() => ({
               color: '#666',
               weight: 0.5,
+              // Keep every polyline vertex so curved boundary faces render correctly.
+              smoothFactor: 0,
             })}
           />
         ))}

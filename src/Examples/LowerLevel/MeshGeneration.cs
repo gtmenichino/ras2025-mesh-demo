@@ -490,46 +490,14 @@ public static class MeshGeneration
 
         var mesh = meshList[0];
 
-        // ── Boundary mapping ────────────────────────────────────────────
-        // Maps face point index → parametric position on boundary ring.
-        // Only populated when a topology boundary is provided.
-        Dictionary<int, double>? boundaryMap = null;
-
-        // Pre-computed sub-paths between consecutive boundary face points.
-        // Key: (fromFpIndex, toFpIndex) → list of projected [x,y] coords.
-        Dictionary<(int, int), List<double[]>>? subPaths = null;
+        List<Point>? boundaryRing = null;
+        Dictionary<(int, int), List<double[]>> subPaths = BuildFaceSubPaths(mesh, reproject);
 
         if (topologyBoundary != null && topologyBoundary.Count >= 3)
         {
-            boundaryMap = MapFacePointsToBoundary(mesh, topologyBoundary);
-
-            if (boundaryMap.Count >= 2)
-            {
-                // Sort boundary face points by position on the ring
-                var sorted = boundaryMap.OrderBy(kv => kv.Value).ToList();
-
-                // Build sub-paths between consecutive pairs (both directions)
-                subPaths = new Dictionary<(int, int), List<double[]>>();
-                for (int i = 0; i < sorted.Count; i++)
-                {
-                    int next = (i + 1) % sorted.Count;
-                    var fpA = sorted[i];
-                    var fpB = sorted[next];
-
-                    var path = GetBoundarySubPath(topologyBoundary, fpA.Value, fpB.Value);
-                    var projected = path.Select(p =>
-                        reproject != null ? reproject(p.X, p.Y) : new[] { p.X, p.Y }).ToList();
-                    subPaths[(fpA.Key, fpB.Key)] = projected;
-
-                    // Reverse direction
-                    var reversed = new List<double[]>(projected);
-                    reversed.Reverse();
-                    subPaths[(fpB.Key, fpA.Key)] = reversed;
-                }
-            }
+            boundaryRing = NormalizeBoundaryRing(topologyBoundary);
         }
 
-        // ── Vertices ────────────────────────────────────────────────────
         var vertices = new List<double[]>();
         for (int i = 0; i < mesh.FacePointCount; i++)
         {
@@ -539,7 +507,6 @@ public static class MeshGeneration
                 : new[] { fp.Point.X, fp.Point.Y });
         }
 
-        // ── Edges (face lines) ──────────────────────────────────────────
         var edges = new List<List<double[]>>();
         for (int i = 0; i < mesh.FaceCount; i++)
         {
@@ -547,11 +514,7 @@ public static class MeshGeneration
             var pA = mesh.FacePoints[face.fpA].Point;
             var pB = mesh.FacePoints[face.fpB].Point;
 
-            // Check if this is a boundary face with a curved sub-path
-            if (boundaryMap != null && subPaths != null
-                && boundaryMap.ContainsKey(face.fpA) && boundaryMap.ContainsKey(face.fpB)
-                && IsFaceMidpointNearBoundary(pA, pB, topologyBoundary!)
-                && subPaths.TryGetValue((face.fpA, face.fpB), out var edgePath))
+            if (subPaths.TryGetValue((face.fpA, face.fpB), out var edgePath))
             {
                 edges.Add(edgePath);
             }
@@ -565,17 +528,6 @@ public static class MeshGeneration
             }
         }
 
-        // ── Cell polygons ───────────────────────────────────────────────
-        // Build a coordinate → face point index lookup for matching cell corners
-        // to face points. Uses a rounded key to handle floating-point differences.
-        var coordToFp = new Dictionary<long, int>();
-        for (int i = 0; i < mesh.FacePointCount; i++)
-        {
-            var fp = mesh.FacePoints[i];
-            long key = CoordKey(fp.Point.X, fp.Point.Y);
-            coordToFp[key] = i;
-        }
-
         var cells = new List<List<double[]>>();
         for (int i = 0; i < mesh.CellCount; i++)
         {
@@ -583,36 +535,25 @@ public static class MeshGeneration
                 continue;
 
             Point[] corners = mesh.CellCornerPoints(i, false);
+            var facePointIndices = mesh.CellFacePoints(i);
             var ring = new List<double[]>();
 
             for (int c = 0; c < corners.Length; c++)
             {
                 var ptA = corners[c];
-                var ptB = corners[(c + 1) % corners.Length];
-
-                // Always add the first corner point
                 ring.Add(reproject != null
                     ? reproject(ptA.X, ptA.Y)
                     : new[] { (double)ptA.X, (double)ptA.Y });
 
-                // Check if this edge can be replaced with a boundary sub-path
-                if (boundaryMap != null && subPaths != null)
-                {
-                    long keyA = CoordKey(ptA.X, ptA.Y);
-                    long keyB = CoordKey(ptB.X, ptB.Y);
+                if (facePointIndices.Count != corners.Length)
+                    continue;
 
-                    if (coordToFp.TryGetValue(keyA, out int fpIdxA)
-                        && coordToFp.TryGetValue(keyB, out int fpIdxB)
-                        && boundaryMap.ContainsKey(fpIdxA)
-                        && boundaryMap.ContainsKey(fpIdxB)
-                        && IsFaceMidpointNearBoundary(ptA, ptB, topologyBoundary!)
-                        && subPaths.TryGetValue((fpIdxA, fpIdxB), out var cellPath)
-                        && cellPath.Count > 2)
-                    {
-                        // Insert intermediate vertices (skip first and last — they are the corners)
-                        for (int v = 1; v < cellPath.Count - 1; v++)
-                            ring.Add(cellPath[v]);
-                    }
+                int fpIdxA = facePointIndices[c];
+                int fpIdxB = facePointIndices[(c + 1) % facePointIndices.Count];
+                if (subPaths.TryGetValue((fpIdxA, fpIdxB), out var cellPath) && cellPath.Count > 2)
+                {
+                    for (int v = 1; v < cellPath.Count - 1; v++)
+                        ring.Add(cellPath[v]);
                 }
             }
 
@@ -621,14 +562,11 @@ public static class MeshGeneration
 
         var result = MeshToGeoJsonConverter.Convert(cells, edges, vertices);
 
-        // ── Perimeter polygon ───────────────────────────────────────────
-        if (topologyBoundary != null && topologyBoundary.Count >= 3)
+        if (boundaryRing != null && boundaryRing.Count >= 3)
         {
-            var perimeterRing = topologyBoundary.Select(p =>
+            var perimeterRing = boundaryRing.Select(p =>
                 reproject != null ? reproject(p.X, p.Y) : new[] { p.X, p.Y }).ToList();
-            // Ensure ring closure
-            if (perimeterRing.Count > 0)
-                perimeterRing.Add(new[] { perimeterRing[0][0], perimeterRing[0][1] });
+            perimeterRing.Add(new[] { perimeterRing[0][0], perimeterRing[0][1] });
 
             result.Perimeter = new GeoJsonFeatureCollection
             {
@@ -650,178 +588,148 @@ public static class MeshGeneration
         return result;
     }
 
-    /// <summary>
-    /// Returns the squared distance from point P to the nearest point on segment (A, B),
-    /// plus the parametric position along the segment as segIndex + t.
-    /// </summary>
-    private static (double distSq, double position) PointToSegmentDistSq(
-        Point p, Point a, Point b, int segIndex)
+    private static List<Point> NormalizeBoundaryRing(List<Point> boundary)
     {
-        double dx = b.X - a.X;
-        double dy = b.Y - a.Y;
-        double lenSq = dx * dx + dy * dy;
+        const double dedupeTol = 1e-9;
+        var normalized = new List<Point>(boundary.Count);
 
-        double t;
-        if (lenSq < 1e-12)
+        foreach (var pt in boundary)
         {
-            t = 0;
-        }
-        else
-        {
-            t = ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / lenSq;
-            t = Math.Clamp(t, 0.0, 1.0);
+            if (normalized.Count == 0 || !PointsNearlyEqual(normalized[^1], pt, dedupeTol))
+                normalized.Add(pt);
         }
 
-        double closestX = a.X + t * dx;
-        double closestY = a.Y + t * dy;
-        double ex = p.X - closestX;
-        double ey = p.Y - closestY;
+        if (normalized.Count > 1 && PointsNearlyEqual(normalized[0], normalized[^1], dedupeTol))
+            normalized.RemoveAt(normalized.Count - 1);
 
-        return (ex * ex + ey * ey, segIndex + t);
+        return normalized;
     }
 
-    /// <summary>
-    /// Maps each face point to its parametric position on the boundary ring.
-    /// Only face points within 1.0 projected unit of a boundary segment are included.
-    /// </summary>
-    private static Dictionary<int, double> MapFacePointsToBoundary(Mesh mesh, List<Point> boundary)
+    private static Dictionary<(int, int), List<double[]>> BuildFaceSubPaths(
+        Mesh mesh,
+        Func<double, double, double[]>? reproject)
     {
-        const double maxDistSq = 1.0 * 1.0; // 1.0 projected unit threshold
-        var map = new Dictionary<int, double>();
+        var subPaths = new Dictionary<(int, int), List<double[]>>();
 
-        int segCount = boundary.Count; // open ring: segments 0..N-2 connect consecutive, N-1 wraps
-
-        for (int fpIdx = 0; fpIdx < mesh.FacePointCount; fpIdx++)
+        for (int f = 0; f < mesh.FaceCount; f++)
         {
-            var pt = mesh.FacePoints[fpIdx].Point;
-            double bestDistSq = double.MaxValue;
-            double bestPos = 0;
+            var face = mesh.Faces[f];
+            var path = BuildProjectedFacePath(mesh, f, face.fpA, face.fpB, reproject);
+            if (path.Count < 2)
+                continue;
 
-            for (int s = 0; s < segCount; s++)
-            {
-                var a = boundary[s];
-                var b = boundary[(s + 1) % boundary.Count];
-                var (distSq, pos) = PointToSegmentDistSq(pt, a, b, s);
-                if (distSq < bestDistSq)
-                {
-                    bestDistSq = distSq;
-                    bestPos = pos;
-                }
-            }
-
-            if (bestDistSq <= maxDistSq)
-                map[fpIdx] = bestPos;
+            subPaths[(face.fpA, face.fpB)] = path;
+            var reversed = new List<double[]>(path);
+            reversed.Reverse();
+            subPaths[(face.fpB, face.fpA)] = reversed;
         }
 
-        return map;
+        return subPaths;
     }
 
-    /// <summary>
-    /// Extracts the sub-path along the boundary ring between two parametric positions.
-    /// Includes interpolated start/end points and all intermediate ring vertices (corners).
-    /// Always takes the shorter (forward) direction around the ring.
-    /// </summary>
-    private static List<Point> GetBoundarySubPath(List<Point> boundary, double posA, double posB)
+    private static List<double[]> BuildProjectedFacePath(
+        Mesh mesh,
+        int faceIndex,
+        int fpStart,
+        int fpEnd,
+        Func<double, double, double[]>? reproject)
     {
-        int n = boundary.Count;
-        var path = new List<Point>();
+        var fallbackStart = mesh.FacePoints[fpStart].Point;
+        var fallbackEnd = mesh.FacePoints[fpEnd].Point;
 
-        // Determine forward distance (posA → posB going forward around ring)
-        double forward = posB - posA;
-        if (forward < 0) forward += n;
-
-        // Determine backward distance
-        double backward = n - forward;
-
-        double startPos, endPos;
-        bool goForward;
-        if (forward <= backward)
+        Point[] polyPts;
+        try
         {
-            startPos = posA;
-            endPos = posB;
-            goForward = true;
+            polyPts = mesh.FacePolyline(faceIndex).Points.ToArray();
         }
-        else
+        catch
         {
-            startPos = posB;
-            endPos = posA;
-            goForward = true;
-            // Swap so we always go forward from startPos to endPos (shorter direction)
+            polyPts = Array.Empty<Point>();
         }
 
-        // Interpolated start point
-        int startSeg = (int)Math.Floor(startPos);
-        double startT = startPos - startSeg;
-        var sA = boundary[startSeg % n];
-        var sB = boundary[(startSeg + 1) % n];
-        path.Add(new Point(sA.X + startT * (sB.X - sA.X), sA.Y + startT * (sB.Y - sA.Y)));
+        Point[] sourcePts = polyPts.Length >= 2
+            ? polyPts
+            : new[] { fallbackStart, fallbackEnd };
 
-        // Add intermediate ring vertices
-        // First full vertex after startPos
-        int firstVert = ((int)Math.Floor(startPos)) + 1;
-        int lastVert = (int)Math.Floor(endPos);
+        List<double[]> projected = reproject != null
+            ? ReprojectPathAdaptive(sourcePts, reproject)
+            : sourcePts.Select(p => new[] { p.X, p.Y }).ToList();
 
-        // Handle forward wrapping
-        double effectiveEnd = endPos;
-        if (effectiveEnd <= startPos) effectiveEnd += n;
-        int firstV = (int)Math.Floor(startPos) + 1;
-        int lastV = (int)Math.Floor(effectiveEnd);
+        var startXY = reproject != null ? reproject(fallbackStart.X, fallbackStart.Y) : new[] { fallbackStart.X, fallbackStart.Y };
+        var endXY = reproject != null ? reproject(fallbackEnd.X, fallbackEnd.Y) : new[] { fallbackEnd.X, fallbackEnd.Y };
 
-        if (goForward)
-        {
-            for (int v = firstV; v <= lastV; v++)
-            {
-                path.Add(boundary[v % n]);
-            }
-        }
+        double forward = DistSq(projected[0], startXY) + DistSq(projected[^1], endXY);
+        double reverse = DistSq(projected[0], endXY) + DistSq(projected[^1], startXY);
+        if (reverse < forward)
+            projected.Reverse();
 
-        // Interpolated end point
-        int endSeg = (int)Math.Floor(endPos);
-        double endT = endPos - endSeg;
-        // Only add if endT > 0 (otherwise the last vertex IS the end point, already added)
-        if (endT > 1e-9)
-        {
-            var eA = boundary[endSeg % n];
-            var eB = boundary[(endSeg + 1) % n];
-            path.Add(new Point(eA.X + endT * (eB.X - eA.X), eA.Y + endT * (eB.Y - eA.Y)));
-        }
-
-        // If we swapped direction (original was posB → posA shorter), reverse
-        if (posA != startPos)
-            path.Reverse();
-
-        return path;
+        return projected;
     }
 
-    /// <summary>
-    /// Checks if the midpoint of two points is near the boundary ring.
-    /// Used to distinguish true boundary faces from interior faces connecting two boundary face points.
-    /// </summary>
-    private static bool IsFaceMidpointNearBoundary(Point pA, Point pB, List<Point> boundary)
-    {
-        const double maxDistSq = 1.0 * 1.0;
-        var mid = new Point((pA.X + pB.X) / 2, (pA.Y + pB.Y) / 2);
+    private const int MaxReprojectSubdivisionDepth = 10;
+    private const double ReprojectMidpointToleranceDeg = 1e-6;
 
-        int n = boundary.Count;
-        for (int s = 0; s < n; s++)
+    private static List<double[]> ReprojectPathAdaptive(
+        IReadOnlyList<Point> sourcePts,
+        Func<double, double, double[]> reproject)
+    {
+        var output = new List<double[]>();
+        if (sourcePts.Count == 0)
+            return output;
+
+        var first = reproject(sourcePts[0].X, sourcePts[0].Y);
+        output.Add(first);
+
+        for (int i = 0; i < sourcePts.Count - 1; i++)
         {
-            var a = boundary[s];
-            var b = boundary[(s + 1) % n];
-            var (distSq, _) = PointToSegmentDistSq(mid, a, b, s);
-            if (distSq <= maxDistSq)
-                return true;
+            var aProj = sourcePts[i];
+            var bProj = sourcePts[i + 1];
+            var aWgs = output[^1];
+            var bWgs = reproject(bProj.X, bProj.Y);
+            AppendReprojectedSegmentAdaptive(aProj, bProj, aWgs, bWgs, reproject, output, 0);
         }
-        return false;
+
+        return output;
     }
 
-    /// <summary>
-    /// Produces a hash key from coordinates, rounding to ~0.001 unit precision.
-    /// </summary>
-    private static long CoordKey(double x, double y)
+    private static void AppendReprojectedSegmentAdaptive(
+        Point aProj,
+        Point bProj,
+        double[] aWgs,
+        double[] bWgs,
+        Func<double, double, double[]> reproject,
+        List<double[]> output,
+        int depth)
     {
-        long ix = (long)Math.Round(x * 1000);
-        long iy = (long)Math.Round(y * 1000);
-        return ix * 100_000_000L + iy;
+        if (depth >= MaxReprojectSubdivisionDepth)
+        {
+            output.Add(bWgs);
+            return;
+        }
+
+        var midProj = new Point((aProj.X + bProj.X) * 0.5, (aProj.Y + bProj.Y) * 0.5);
+        var midWgs = reproject(midProj.X, midProj.Y);
+        var linearMid = new[] { (aWgs[0] + bWgs[0]) * 0.5, (aWgs[1] + bWgs[1]) * 0.5 };
+        double errSq = DistSq(midWgs, linearMid);
+
+        if (errSq <= ReprojectMidpointToleranceDeg * ReprojectMidpointToleranceDeg)
+        {
+            output.Add(bWgs);
+            return;
+        }
+
+        AppendReprojectedSegmentAdaptive(aProj, midProj, aWgs, midWgs, reproject, output, depth + 1);
+        AppendReprojectedSegmentAdaptive(midProj, bProj, midWgs, bWgs, reproject, output, depth + 1);
+    }
+
+    private static bool PointsNearlyEqual(Point a, Point b, double tol)
+        => Math.Abs(a.X - b.X) <= tol && Math.Abs(a.Y - b.Y) <= tol;
+
+    private static double DistSq(double[] a, double[] b)
+    {
+        double dx = a[0] - b[0];
+        double dy = a[1] - b[1];
+        return dx * dx + dy * dy;
     }
 
     /// <summary>
@@ -846,6 +754,8 @@ public static class MeshGeneration
         bool convertToMeters = request.UnitSystem == "US Customary";
         float sizeFactor = convertToMeters ? (float)MetersPerFoot : 1f;
 
+        double densifyStepMeters = ComputeDensifyStepMeters(request);
+
         var (project, geo, boundaryRing) = await Task.Run(() =>
         {
             // Reorder arcs from draw order to chain order using region.ArcIds
@@ -869,9 +779,10 @@ public static class MeshGeneration
                         // Interpolate intermediate WGS84 points along this segment
                         double lon0 = coords[i][0], lat0 = coords[i][1];
                         double lon1 = coords[i + 1][0], lat1 = coords[i + 1][1];
-                        double dlon = lon1 - lon0, dlat = lat1 - lat0;
-                        double segDeg = Math.Sqrt(dlon * dlon + dlat * dlat);
-                        int steps = Math.Max(1, (int)Math.Ceiling(segDeg / 0.005));
+                        double dlon = lon1 - lon0;
+                        double dlat = lat1 - lat0;
+                        double segMeters = HaversineMeters(lon0, lat0, lon1, lat1);
+                        int steps = Math.Max(1, (int)Math.Ceiling(segMeters / densifyStepMeters));
                         for (int j = 0; j < steps; j++)
                         {
                             double t = (double)j / steps;
@@ -952,6 +863,14 @@ public static class MeshGeneration
         }, boundaryRing);
         result.MeshId = Guid.NewGuid().ToString("N")[..8];
 
+        int enhancedEdgeCount = 0;
+        foreach (var feature in result.Edges.Features)
+        {
+            if (feature.Geometry.Coordinates is double[][] edgeCoords && edgeCoords.Length > 2)
+                enhancedEdgeCount++;
+        }
+        progressCallback($"Face enhancement: {enhancedEdgeCount} edges include intermediate face vertices.");
+
         // Store project + geometry + projection code for per-mesh downloads
         StoreMesh(result.MeshId, project, geo, projectionCode);
 
@@ -962,6 +881,38 @@ public static class MeshGeneration
 
     private static bool PointsClose(Point a, Point b, double tolerance)
         => Math.Abs(a.X - b.X) < tolerance && Math.Abs(a.Y - b.Y) < tolerance;
+
+    private static double ComputeDensifyStepMeters(ComputeMeshRequest request)
+    {
+        double baseSizeMeters = request.UnitSystem == "US Customary"
+            ? request.Metadata.ConstantSize * MetersPerFoot
+            : request.Metadata.ConstantSize;
+
+        if (double.IsNaN(baseSizeMeters) || double.IsInfinity(baseSizeMeters) || baseSizeMeters <= 0)
+            return 50.0;
+
+        // Keep boundary interpolation meaningfully finer than target cells,
+        // while avoiding extreme point counts on very large meshes.
+        return Math.Clamp(baseSizeMeters * 0.5, 5.0, 75.0);
+    }
+
+    private static double HaversineMeters(double lon0Deg, double lat0Deg, double lon1Deg, double lat1Deg)
+    {
+        const double earthRadiusMeters = 6_371_008.8;
+        double degToRad = Math.PI / 180.0;
+
+        double lat0 = lat0Deg * degToRad;
+        double lat1 = lat1Deg * degToRad;
+        double dLat = (lat1Deg - lat0Deg) * degToRad;
+        double dLon = (lon1Deg - lon0Deg) * degToRad;
+
+        double sinDLat = Math.Sin(dLat / 2.0);
+        double sinDLon = Math.Sin(dLon / 2.0);
+        double a = sinDLat * sinDLat
+            + Math.Cos(lat0) * Math.Cos(lat1) * sinDLon * sinDLon;
+        double c = 2.0 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1.0 - a));
+        return earthRadiusMeters * c;
+    }
 
     private const double MetersPerFoot = 0.3048;
 }

@@ -29,7 +29,7 @@ public static class TerrainCreation
         var pr = ProgressReporter.ConsoleWrite();
 
         var trShell = Terrain.CreateNew(outputFilePath);
-        string trDir = Path.GetDirectoryName(outputFilePath);
+        string? trDir = Path.GetDirectoryName(outputFilePath);
         string trName = Path.GetFileNameWithoutExtension(outputFilePath);
 
         foreach (string sourceFile in inputFiles)
@@ -37,12 +37,12 @@ public static class TerrainCreation
             IRaster<float> rasterizer;
 
             // this will be populated later with a handle on native memory. 
-            IDisposable cleanup = null;
+            IDisposable? cleanup = null;
             try
             {
                 // prepare output filepath
                 string justFn = Path.GetFileNameWithoutExtension(sourceFile);
-                string tiffOut = Path.Combine(trDir, trName + "." + justFn + ".tif");
+                string tiffOut = Path.Combine(trDir!, trName + "." + justFn + ".tif");
                 if (File.Exists(tiffOut))
                 {
                     throw new Exception("Output file already exists: " + tiffOut.InDoubleQuotes());
@@ -74,7 +74,7 @@ public static class TerrainCreation
             }
             finally
             {
-                cleanup.Dispose();
+                cleanup?.Dispose();
             }
         }
         // save the terrain

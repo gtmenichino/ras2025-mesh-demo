@@ -398,3 +398,11 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# React frontend
+client/dist/
+client/node_modules/
+
+# RAS mesh workspace data (generated at runtime)
+data/*
+!data/.gitkeep

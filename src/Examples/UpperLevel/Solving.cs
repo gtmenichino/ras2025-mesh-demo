@@ -68,13 +68,13 @@ public static class Solving
         }
 
         // Project holds the plan. Get a handle on it through the project. 
-        Plan plan = proj.Plans.FirstOrDefault(p => p.Name.Equals(planName,StringComparison.InvariantCultureIgnoreCase));
+        Plan? plan = proj.Plans.FirstOrDefault(p => p.Name.Equals(planName,StringComparison.InvariantCultureIgnoreCase));
 
         //If in the normal project structure, the method below sets the default name, which may be appropriate 
         //outputFilePath = plan.DefaultResultFilename(true);
 
         //preparing compute is the same as preparing a ready to run file. 
-        success = plan.TryPrepareCompute(outputFilePath, out Result res, pr);
+        success = plan!.TryPrepareCompute(outputFilePath, out Result res, pr);
         if (!success)
         {
             throw new Exception(success.GetConcatenatedMessages());

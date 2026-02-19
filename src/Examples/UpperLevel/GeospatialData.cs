@@ -40,7 +40,7 @@ public static class GeospatialData
 
     public static Projection CreateProjection()
     {
-        Projection projection = null;
+        Projection? projection = null;
 
         string filepath = "../Resources/NAD_1983_StatePlane_California_II_FIPS_0402_Feet.prj";
         projection = new ESRIProjection(filepath);

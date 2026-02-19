@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
     <!-- 
     All packages are published with matching versions. Set the RAS Version you wish to reference here. To see the latest available version
      use the following command, which will give the latest release and available pre-release versions:
@@ -28,6 +29,10 @@
   <ItemGroup>
     <PackageReference Include="HEC.RAS.Ras.Mapper" Version="$(RASVersion)" />
     <PackageReference Include="HEC.RAS.Ras.Migration" Version="$(RASVersion)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MeshDemo.Core\MeshDemo.Core.csproj" />
   </ItemGroup>
 
 </Project>

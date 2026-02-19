@@ -5,16 +5,15 @@ on:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:                             
+    env:
       dotnet-version: '9.0.x'
-      
+      node-version: '20.x'
+
     steps:
     - name: Checkout
       uses: actions/checkout@v4
@@ -22,9 +21,18 @@ jobs:
     - name: Setup .NET Core SDK ${{ env.dotnet-version }}
       uses: actions/setup-dotnet@v4
       with:
-          dotnet-version: ${{ env.dotnet-version }} 
-    
-    - name: Build
-      run: dotnet build 
+        dotnet-version: ${{ env.dotnet-version }}
 
-    
+    - name: Build .NET Solution
+      run: dotnet build RAS2025-API.sln
+
+    - name: Setup Node.js ${{ env.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.node-version }}
+
+    - name: Build React Frontend
+      run: |
+        cd client
+        npm ci
+        npm run build

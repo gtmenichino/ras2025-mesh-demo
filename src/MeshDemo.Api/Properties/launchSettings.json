@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "MeshDemo.Api": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "hotReloadEnabled": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "launchUrl": "http://localhost:5173",
+      "applicationUrl": "http://localhost:5000"
+    }
+  }
+}

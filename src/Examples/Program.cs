@@ -11,7 +11,7 @@ class Program
     /// Test any example function by adding it to this method.
     static void Main(string[] args)
     {
-        // This initialization must occur before utilizing any GDAL functionality. 
+        // This initialization must occur before utilizing any GDAL functionality.
         GDALSetup.InitializeMultiplatform("C:\\GDAL");
     }
 }

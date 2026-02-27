@@ -1,16 +1,18 @@
-import { useEffect, useRef } from 'react';
-import { MapContainer, TileLayer, GeoJSON, FeatureGroup, Polyline, ScaleControl } from 'react-leaflet';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { MapContainer, TileLayer, GeoJSON, FeatureGroup, Polyline, ScaleControl, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import 'leaflet-draw/dist/leaflet.draw.css';
 import 'leaflet-draw';
 import type { Arc, MeshResult, Region, UnitSystem } from '../types';
+import { MeshCellTileLayer, MeshEdgeTileLayer } from './MeshCanvasTileLayer';
 
 interface Props {
   arcs: Arc[];
   regions: Region[];
   meshes: MeshResult[];
   meshVisibility: Record<string, boolean>;
+  vertexVisibility: Record<string, boolean>;
   isDrawing: boolean;
   isMeasuring: boolean;
   isPickingProjectionLocation: boolean;
@@ -63,8 +65,17 @@ function findSnapTarget(map: L.Map, latlng: L.LatLng, endpoints: L.LatLng[]): L.
   return closest;
 }
 
-export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMeasuring, isPickingProjectionLocation, selectedArcId, onArcCreated, onSelectArc, onLocationPicked, onToggleMeasure, unitSystem }: Props) {
+function ZoomTracker({ onZoomChange }: { onZoomChange: (zoom: number) => void }) {
+  useMapEvents({
+    zoomend: (e) => onZoomChange(e.target.getZoom()),
+  });
+  return null;
+}
+
+export function MapView({ arcs, regions, meshes, meshVisibility, vertexVisibility, isDrawing, isMeasuring, isPickingProjectionLocation, selectedArcId, onArcCreated, onSelectArc, onLocationPicked, onToggleMeasure, unitSystem }: Props) {
   const mapRef = useRef<L.Map | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(13);
+  const handleZoomChange = useCallback((zoom: number) => setZoomLevel(zoom), []);
   const arcsRef = useRef(arcs);
   arcsRef.current = arcs;
   const onArcCreatedRef = useRef(onArcCreated);
@@ -292,19 +303,37 @@ export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMe
     };
   }, [isMeasuring]);
 
+  // Stable style objects prevent tile layer + spatial index rebuild on parent re-render
+  const cellStyle = useMemo(() => ({
+    fillColor: 'rgba(52, 152, 219, 0.2)',
+    fillOpacity: 1,
+    strokeColor: '#2980b9',
+    strokeWidth: 1,
+  }), []);
+
+  const edgeStyle = useMemo(() => ({
+    strokeColor: '#666',
+    strokeWidth: 0.5,
+  }), []);
+
   return (
     <div style={{ flex: 1, position: 'relative' }}>
     <MapContainer
       center={[38.5, -122.1]}
       zoom={13}
+      maxZoom={19}
       style={{ width: '100%', height: '100%' }}
+      preferCanvas={true}
       ref={mapRef}
     >
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        maxNativeZoom={18}
+        maxZoom={19}
       />
       <ScaleControl position="bottomleft" imperial={true} metric={false} />
+      <ZoomTracker onZoomChange={handleZoomChange} />
 
       <FeatureGroup>
         {/* Arcs as colored polylines — clickable to select */}
@@ -360,68 +389,94 @@ export function MapView({ arcs, regions, meshes, meshVisibility, isDrawing, isMe
           );
         })}
 
-        {/* Perimeter fill (behind cells) */}
-        {meshes.filter((m) => meshVisibility[m.meshId] !== false && m.perimeter).map((mesh) => (
-          <GeoJSON
-            key={`perimeter-${mesh.meshId}`}
-            data={mesh.perimeter!}
-            style={() => ({
-              fillColor: '#3498db',
-              fillOpacity: 0.15,
-              color: 'transparent',
-              weight: 0,
-              // Keep every perimeter vertex; default Leaflet simplification can flatten curves.
-              smoothFactor: 0,
-            })}
-          />
-        ))}
+        {/* Perimeter fill (behind cells) — built from compact perimeterRing */}
+        {meshes.filter((m) => meshVisibility[m.meshId] !== false && m.perimeterRing).map((mesh) => {
+          // Convert Float64Array (interleaved [lng,lat,...]) to number[][] for Leaflet GeoJSON
+          const perim = mesh.perimeterRing!;
+          const ring: number[][] = [];
+          for (let i = 0; i < perim.length; i += 2) {
+            ring.push([perim[i], perim[i + 1]]);
+          }
+          // Ensure closed ring
+          if (ring.length > 0 && (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1])) {
+            ring.push(ring[0]);
+          }
+          const perimeterGeoJson = {
+            type: 'FeatureCollection' as const,
+            features: [{
+              type: 'Feature' as const,
+              geometry: {
+                type: 'Polygon' as const,
+                coordinates: [ring],
+              },
+              properties: {},
+            }],
+          };
+          return (
+            <GeoJSON
+              key={`perimeter-${mesh.meshId}`}
+              data={perimeterGeoJson}
+              style={() => ({
+                fillColor: '#3498db',
+                fillOpacity: 0.15,
+                color: 'transparent',
+                weight: 0,
+                smoothFactor: 0,
+              })}
+            />
+          );
+        })}
 
-        {/* Mesh cells */}
+        {/* Mesh cells — canvas tile layer for performance */}
         {meshes.filter((m) => meshVisibility[m.meshId] !== false).map((mesh) => (
-          <GeoJSON
+          <MeshCellTileLayer
             key={`cells-${mesh.meshId}`}
-            data={mesh.cells}
-            style={() => ({
-              fillColor: '#3498db',
-              fillOpacity: 0.2,
-              color: '#2980b9',
-              weight: 1,
-              // Keep every boundary vertex on polygons.
-              smoothFactor: 0,
-            })}
+            cellFlat={mesh.cellFlat}
+            style={cellStyle}
           />
         ))}
 
-        {/* Mesh edges */}
-        {meshes.filter((m) => meshVisibility[m.meshId] !== false).map((mesh) => (
-          <GeoJSON
+        {/* Mesh edges — canvas tile layer, only rendered at zoom >= 15 */}
+        {zoomLevel >= 15 && meshes.filter((m) => meshVisibility[m.meshId] !== false).map((mesh) => (
+          <MeshEdgeTileLayer
             key={`edges-${mesh.meshId}`}
-            data={mesh.edges}
-            style={() => ({
-              color: '#666',
-              weight: 0.5,
-              // Keep every polyline vertex so curved boundary faces render correctly.
-              smoothFactor: 0,
-            })}
+            edgeFlat={mesh.edgeFlat}
+            style={edgeStyle}
           />
         ))}
 
-        {/* Mesh vertices */}
-        {meshes.filter((m) => meshVisibility[m.meshId] !== false).map((mesh) => (
-          <GeoJSON
-            key={`verts-${mesh.meshId}`}
-            data={mesh.vertices}
-            pointToLayer={(_feature, latlng) =>
-              L.circleMarker(latlng, {
-                radius: 2,
-                fillColor: '#e74c3c',
-                fillOpacity: 0.8,
-                color: '#c0392b',
-                weight: 1,
-              })
-            }
-          />
-        ))}
+        {/* Mesh vertices — only rendered at zoom >= 17, built from compact vertexPoints */}
+        {zoomLevel >= 17 && meshes.filter((m) => meshVisibility[m.meshId] !== false && vertexVisibility[m.meshId] === true).map((mesh) => {
+          // Convert Float64Array (interleaved [lng,lat,...]) to GeoJSON point features
+          const verts = mesh.vertexPoints;
+          const features = [];
+          for (let i = 0; i < verts.length; i += 2) {
+            features.push({
+              type: 'Feature' as const,
+              geometry: { type: 'Point' as const, coordinates: [verts[i], verts[i + 1]] },
+              properties: { vertexIndex: i / 2 },
+            });
+          }
+          const vertexGeoJson = {
+            type: 'FeatureCollection' as const,
+            features,
+          };
+          return (
+            <GeoJSON
+              key={`verts-${mesh.meshId}`}
+              data={vertexGeoJson}
+              pointToLayer={(_feature, latlng) =>
+                L.circleMarker(latlng, {
+                  radius: 2,
+                  fillColor: '#e74c3c',
+                  fillOpacity: 0.8,
+                  color: '#c0392b',
+                  weight: 1,
+                })
+              }
+            />
+          );
+        })}
       </FeatureGroup>
     </MapContainer>
     <button

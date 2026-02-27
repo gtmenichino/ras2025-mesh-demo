@@ -7,6 +7,7 @@ const initialState: MeshState = {
   regionMetadata: {},
   meshes: [],
   meshVisibility: {},
+  vertexVisibility: {},
   consoleMessages: [],
   isDrawing: false,
   isMeasuring: false,
@@ -61,6 +62,7 @@ function meshReducer(state: MeshState, action: MeshAction): MeshState {
         ...state,
         meshes: [...state.meshes, action.mesh],
         meshVisibility: { ...state.meshVisibility, [action.mesh.meshId]: true },
+        vertexVisibility: { ...state.vertexVisibility, [action.mesh.meshId]: false },
       };
     case 'TOGGLE_MESH_VISIBILITY':
       return {
@@ -70,13 +72,24 @@ function meshReducer(state: MeshState, action: MeshAction): MeshState {
           [action.meshId]: !state.meshVisibility[action.meshId],
         },
       };
+    case 'TOGGLE_VERTEX_VISIBILITY':
+      return {
+        ...state,
+        vertexVisibility: {
+          ...state.vertexVisibility,
+          [action.meshId]: !state.vertexVisibility[action.meshId],
+        },
+      };
     case 'REMOVE_MESH': {
       const newVisibility = { ...state.meshVisibility };
       delete newVisibility[action.meshId];
+      const newVertexVisibility = { ...state.vertexVisibility };
+      delete newVertexVisibility[action.meshId];
       return {
         ...state,
         meshes: state.meshes.filter((m) => m.meshId !== action.meshId),
         meshVisibility: newVisibility,
+        vertexVisibility: newVertexVisibility,
       };
     }
     case 'ADD_CONSOLE_MESSAGE':

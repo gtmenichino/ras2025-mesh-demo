@@ -1,6 +1,8 @@
 using System.IO.Compression;
+using System.Text.Json;
 using Examples.LowerLevel;
 using MeshDemo.Api.Hubs;
+using MeshDemo.Core.Converters;
 using MeshDemo.Core.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.SignalR;
@@ -19,7 +21,7 @@ public class MeshController : ControllerBase
     }
 
     [HttpPost("compute")]
-    public async Task<ActionResult<MeshResultDto>> ComputeMesh(
+    public async Task<IActionResult> ComputeMesh(
         [FromBody] ComputeMeshRequest request,
         [FromHeader(Name = "X-SignalR-ConnectionId")] string? connectionId,
         CancellationToken cancellationToken)
@@ -42,10 +44,37 @@ public class MeshController : ControllerBase
 
         try
         {
-            var result = await MeshGeneration.ComputeMeshFromRequestAsync(
+            var (rawData, meshId) = await MeshGeneration.ComputeMeshRawAsync(
                 request, progressCallback, cancellationToken);
 
-            return Ok(result);
+            // Binary path: build payload in memory, then stream to response
+            if (Request.Headers.Accept.Any(a => a?.Contains("application/octet-stream") == true))
+            {
+                using var binaryMs = new MemoryStream();
+                MeshToGeoJsonConverter.WriteBinary(
+                    binaryMs, meshId,
+                    rawData.Cells, rawData.Edges, rawData.Vertices,
+                    rawData.PerimeterRing);
+                binaryMs.Position = 0;
+                return File(binaryMs.ToArray(), "application/octet-stream");
+            }
+
+            // JSON path: write GeoJSON to a buffer using Utf8JsonWriter — avoids building
+            // ~1.5M intermediate GeoJSON Feature/Geometry/Dictionary objects
+            using var ms = new MemoryStream();
+            await using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions
+            {
+                SkipValidation = true
+            }))
+            {
+                MeshToGeoJsonConverter.WriteCompact(
+                    writer, meshId,
+                    rawData.Cells, rawData.Edges, rawData.Vertices,
+                    rawData.PerimeterRing);
+            }
+
+            ms.Position = 0;
+            return File(ms, "application/json");
         }
         catch (Exception ex)
         {

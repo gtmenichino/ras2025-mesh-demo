@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using Geospatial.GDALAssist;
 using MeshDemo.Api.Hubs;
 using MeshDemo.Api.Services;
+using Microsoft.AspNetCore.ResponseCompression;
 
 // GDAL must be initialized before any projection/reprojection calls
 GDALSetup.InitializeMultiplatform("C:\\GDAL");
@@ -10,6 +12,19 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
+
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
+        new[] { "application/json", "application/geo+json" });
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+    options.Level = CompressionLevel.Fastest);
 
 var projDbPath = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "proj.db"));
 builder.Services.AddSingleton(new ProjDbService(projDbPath));
@@ -52,6 +67,7 @@ if (app.Environment.IsDevelopment())
     }
 }
 
+app.UseResponseCompression();
 app.UseCors();
 
 app.UseDefaultFiles();

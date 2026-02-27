@@ -25,6 +25,13 @@ export interface MeshRegionMetadata {
   recipe: string;
 }
 
+export interface FlatCoords {
+  data: Float64Array;     // interleaved [lng, lat, lng, lat, ...] for all items
+  offsets: Uint32Array;   // element index into data where each item starts
+  lengths: Uint16Array;   // number of points per item
+  count: number;
+}
+
 export interface GeoJsonFeature {
   type: 'Feature';
   geometry: {
@@ -44,10 +51,10 @@ export interface MeshResult {
   cellCount: number;
   faceCount: number;
   facePointCount: number;
-  cells: GeoJsonFeatureCollection;
-  edges: GeoJsonFeatureCollection;
-  vertices: GeoJsonFeatureCollection;
-  perimeter?: GeoJsonFeatureCollection;
+  cellFlat: FlatCoords;
+  edgeFlat: FlatCoords;
+  vertexPoints: Float64Array;       // interleaved [lng, lat, ...]
+  perimeterRing: Float64Array | null; // interleaved [lng, lat, ...] or null
 }
 
 export interface ConsoleMessage {
@@ -77,6 +84,7 @@ export type MeshAction =
   | { type: 'SET_REGION_METADATA'; regionId: string; metadata: MeshRegionMetadata }
   | { type: 'ADD_MESH'; mesh: MeshResult }
   | { type: 'TOGGLE_MESH_VISIBILITY'; meshId: string }
+  | { type: 'TOGGLE_VERTEX_VISIBILITY'; meshId: string }
   | { type: 'REMOVE_MESH'; meshId: string }
   | { type: 'ADD_CONSOLE_MESSAGE'; message: ConsoleMessage }
   | { type: 'SET_DRAWING'; isDrawing: boolean }
@@ -95,6 +103,7 @@ export interface MeshState {
   regionMetadata: Record<string, MeshRegionMetadata>;
   meshes: MeshResult[];
   meshVisibility: Record<string, boolean>;
+  vertexVisibility: Record<string, boolean>;
   consoleMessages: ConsoleMessage[];
   isDrawing: boolean;
   isMeasuring: boolean;

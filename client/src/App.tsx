@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Toolbar } from './components/Toolbar';
 import { TreeView } from './components/TreeView';
 import { MapView } from './components/MapView';
@@ -8,7 +8,8 @@ import { ArcPropertyEditor } from './components/ArcPropertyEditor';
 import { ProjectionStatusBar } from './components/ProjectionStatusBar';
 import { useMeshState } from './hooks/useMeshState';
 import { useSignalR } from './hooks/useSignalR';
-import { computeMesh } from './services/meshApi';
+import { computeMesh, computeMeshServer } from './services/meshApi';
+import { initMeshEngine, isEngineReady } from './services/meshWasm';
 import { DEFAULT_METADATA, DEFAULT_ARC_METADATA } from './types';
 import type { Arc, ArcMetadata, ConsoleMessage, MeshRegionMetadata, ProjectionInfo, UnitSystem } from './types';
 
@@ -106,6 +107,8 @@ function App() {
   stateRef.current = state;
   const [pendingLocationPick, setPendingLocationPick] = useState<{ lat: number; lng: number } | null>(null);
 
+  const [wasmReady, setWasmReady] = useState(false);
+
   const addConsole = useCallback(
     (text: string, level: ConsoleMessage['level'] = 'info') => {
       dispatch({ type: 'ADD_CONSOLE_MESSAGE', message: makeConsoleMessage(text, level) });
@@ -113,10 +116,28 @@ function App() {
     [dispatch],
   );
 
+  // Connect to server via SignalR for progress streaming
   const { connectionId } = useSignalR(
     (msg) => addConsole(msg, 'progress'),
     (msg) => addConsole(msg, 'error'),
   );
+
+  // Initialize WASM mesh engine eagerly on mount (ref guard prevents StrictMode double-init)
+  const wasmInitStarted = useRef(false);
+  useEffect(() => {
+    if (wasmInitStarted.current) return;
+    wasmInitStarted.current = true;
+
+    addConsole('Loading WASM mesh engine...');
+    initMeshEngine((msg) => addConsole(msg))
+      .then(() => {
+        setWasmReady(true);
+        addConsole('WASM mesh engine ready', 'success');
+      })
+      .catch((err) => {
+        addConsole(`WASM engine failed to load: ${err.message}`, 'error');
+      });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleArcCreated = useCallback(
     (coords: [number, number][]) => {
@@ -169,7 +190,7 @@ function App() {
     [dispatch, addConsole],
   );
 
-  const handleCompute = useCallback(async () => {
+  const handleComputeWasm = useCallback(async () => {
     const currentState = stateRef.current;
     if (currentState.regions.length === 0) {
       addConsole('No regions detected. Draw arcs to form a closed polygon first.', 'error');
@@ -179,9 +200,13 @@ function App() {
       addConsole('No projection selected. Please select a projection first.', 'error');
       return;
     }
+    if (!isEngineReady()) {
+      addConsole('WASM engine is still loading. Please wait...', 'error');
+      return;
+    }
 
     dispatch({ type: 'SET_COMPUTING', isComputing: true });
-    addConsole('Sending mesh computation request...');
+    addConsole('Starting mesh computation via WASM...');
 
     const region = currentState.regions[0];
     const metadata = currentState.regionMetadata[region.id] || DEFAULT_METADATA;
@@ -189,6 +214,51 @@ function App() {
 
     try {
       const result = await computeMesh(
+        regionArcs,
+        [region],
+        metadata,
+        null, // no connectionId needed for WASM
+        currentState.arcMetadata,
+        currentState.selectedProjection.code,
+        currentState.unitSystem,
+        (msg) => addConsole(msg, 'progress'),
+      );
+      dispatch({ type: 'ADD_MESH', mesh: result });
+      addConsole(
+        `Mesh ${result.meshId} complete: ${result.cellCount} cells, ${result.faceCount} faces`,
+        'success',
+      );
+    } catch (err) {
+      addConsole(`Computation failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+    } finally {
+      dispatch({ type: 'SET_COMPUTING', isComputing: false });
+    }
+  }, [dispatch, addConsole]);
+
+  const handleComputeServer = useCallback(async () => {
+    const currentState = stateRef.current;
+    if (currentState.regions.length === 0) {
+      addConsole('No regions detected. Draw arcs to form a closed polygon first.', 'error');
+      return;
+    }
+    if (!currentState.selectedProjection) {
+      addConsole('No projection selected. Please select a projection first.', 'error');
+      return;
+    }
+    if (!connectionId) {
+      addConsole('Server not connected. Please wait for SignalR connection...', 'error');
+      return;
+    }
+
+    dispatch({ type: 'SET_COMPUTING', isComputing: true });
+    addConsole('Starting mesh computation via Server...');
+
+    const region = currentState.regions[0];
+    const metadata = currentState.regionMetadata[region.id] || DEFAULT_METADATA;
+    const regionArcs = currentState.arcs.filter((a) => region.arcIds.includes(a.id));
+
+    try {
+      const result = await computeMeshServer(
         regionArcs,
         [region],
         metadata,
@@ -203,11 +273,11 @@ function App() {
         'success',
       );
     } catch (err) {
-      addConsole(`Computation failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
+      addConsole(`Server computation failed: ${err instanceof Error ? err.message : 'Unknown error'}`, 'error');
     } finally {
       dispatch({ type: 'SET_COMPUTING', isComputing: false });
     }
-  }, [connectionId, dispatch, addConsole]);
+  }, [dispatch, addConsole, connectionId]);
 
   const handleProjectionSelect = useCallback(
     (projection: ProjectionInfo | null) => {
@@ -240,7 +310,6 @@ function App() {
   const handleDeleteMesh = useCallback(
     (meshId: string) => {
       dispatch({ type: 'REMOVE_MESH', meshId });
-      fetch(`/api/mesh/${meshId}`, { method: 'DELETE' }).catch(() => {});
       addConsole(`Mesh ${meshId} deleted`);
     },
     [dispatch, addConsole],
@@ -291,8 +360,10 @@ function App() {
         canCompute={state.regions.length > 0}
         hasProjection={state.selectedProjection !== null}
         onToggleDraw={() => dispatch({ type: 'SET_DRAWING', isDrawing: !state.isDrawing })}
-        onCompute={handleCompute}
-        connectionStatus={connectionId}
+        onComputeWasm={handleComputeWasm}
+        onComputeServer={handleComputeServer}
+        wasmReady={wasmReady}
+        serverConnected={connectionId !== null}
       />
 
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
@@ -301,12 +372,14 @@ function App() {
           regions={state.regions}
           meshes={state.meshes}
           meshVisibility={state.meshVisibility}
+          vertexVisibility={state.vertexVisibility}
           selectedArcId={state.selectedArcId}
           selectedRegionId={state.selectedRegionId}
           onSelectArc={(id) => dispatch({ type: 'SELECT_ARC', arcId: id })}
           onDeleteArc={handleDeleteArc}
           onSelectRegion={(id) => dispatch({ type: 'SELECT_REGION', regionId: id })}
           onToggleMeshVisibility={(meshId) => dispatch({ type: 'TOGGLE_MESH_VISIBILITY', meshId })}
+          onToggleVertexVisibility={(meshId) => dispatch({ type: 'TOGGLE_VERTEX_VISIBILITY', meshId })}
           onDeleteMesh={handleDeleteMesh}
           onDownloadMesh={handleDownloadMesh}
         />
@@ -317,6 +390,7 @@ function App() {
             regions={state.regions}
             meshes={state.meshes}
             meshVisibility={state.meshVisibility}
+            vertexVisibility={state.vertexVisibility}
             isDrawing={state.isDrawing}
             isMeasuring={state.isMeasuring}
             isPickingProjectionLocation={state.isPickingProjectionLocation}

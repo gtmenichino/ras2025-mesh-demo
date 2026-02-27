@@ -6,12 +6,14 @@ interface Props {
   regions: Region[];
   meshes: MeshResult[];
   meshVisibility: Record<string, boolean>;
+  vertexVisibility: Record<string, boolean>;
   selectedArcId: string | null;
   selectedRegionId: string | null;
   onSelectArc: (id: string | null) => void;
   onDeleteArc: (id: string) => void;
   onSelectRegion: (id: string | null) => void;
   onToggleMeshVisibility: (meshId: string) => void;
+  onToggleVertexVisibility: (meshId: string) => void;
   onDeleteMesh: (meshId: string) => void;
   onDownloadMesh: (meshId: string, type: 'project' | 'v6mesh' | 'perimeter' | 'perimeter-shp') => void;
 }
@@ -21,12 +23,14 @@ export function TreeView({
   regions,
   meshes,
   meshVisibility,
+  vertexVisibility,
   selectedArcId,
   selectedRegionId,
   onSelectArc,
   onDeleteArc,
   onSelectRegion,
   onToggleMeshVisibility,
+  onToggleVertexVisibility,
   onDeleteMesh,
   onDownloadMesh,
 }: Props) {
@@ -85,10 +89,11 @@ export function TreeView({
       <Section title="Meshes" count={meshes.length}>
         {meshes.map((mesh) => {
           const visible = meshVisibility[mesh.meshId] !== false;
+          const verticesOn = vertexVisibility[mesh.meshId] === true;
           const dropdownOpen = downloadDropdownMeshId === mesh.meshId;
           return (
+            <div key={mesh.meshId}>
             <div
-              key={mesh.meshId}
               style={{
                 padding: '4px 8px',
                 borderRadius: 4,
@@ -264,6 +269,37 @@ export function TreeView({
                   ×
                 </button>
               </span>
+            </div>
+            <div
+              style={{
+                padding: '2px 8px 2px 24px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                color: '#666',
+              }}
+            >
+              <span style={{ opacity: verticesOn ? 1 : 0.4 }}>Vertices</span>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleVertexVisibility(mesh.meshId);
+                }}
+                title={verticesOn ? 'Hide vertices' : 'Show vertices'}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  padding: '0 2px',
+                  lineHeight: 1,
+                  opacity: verticesOn ? 1 : 0.4,
+                }}
+              >
+                {'\u{1F441}'}
+              </button>
+            </div>
             </div>
           );
         })}

@@ -1,0 +1,45 @@
+{
+  "mainAssemblyName": "MeshEngine.Wasm.dll",
+  "resources": {
+    "hash": "sha256-+FEtFUv7GQX7fj+Cnf3wAC9iPjPCC5fXtHRYxgk1+kQ=",
+    "jsModuleNative": {
+      "dotnet.native.js": "sha256-ECzsIpwYOYBPywr5KIDipU8bwtbl3J6HUgp01+MWfpM="
+    },
+    "jsModuleRuntime": {
+      "dotnet.runtime.js": "sha256-W1NVCHdXLsZwmcxPLLatkJOSnfn1UNne6uSpSi63ozM="
+    },
+    "wasmNative": {
+      "dotnet.native.wasm": "sha256-fexVKHxNXtMmrQ8UL55nr2k6KgiASf6W32YTtKJHY0M="
+    },
+    "coreAssembly": {
+      "Geospatial.Core.wasm": "sha256-5cbvKdHtEJtH+c12Y/RSamRd/CUmTukUMoauXTnttgo=",
+      "MeshEngine.Wasm.wasm": "sha256-Ey7GeIhlzviQtH5wF3yCuwYxygTwEqKKwb7IF5xlqgM=",
+      "Microsoft.Extensions.Logging.Abstractions.wasm": "sha256-Dx9DnGmG9DZVveh4uchQCmwssy1S7sw5uy65nBrXKnk=",
+      "Microsoft.Extensions.Logging.wasm": "sha256-OOKS1RJJJ0Dcf6vFaOhZ9t9+pOX3wbc1dUUd8125RO0=",
+      "Microsoft.Extensions.Options.wasm": "sha256-7ZiOqQ6gP8a4e0eksUmIeDrdGbreAlnK8KApaIM8bas=",
+      "System.Collections.Concurrent.wasm": "sha256-5mk9uQY3uV/oVeRvsq8osFIWUD1R8WrMe+/+gvOuSPI=",
+      "System.Collections.wasm": "sha256-QioTgwFvWpYgZTpqFlAURQKR+7U9smOoSGs7u5dPLjc=",
+      "System.IO.Pipelines.wasm": "sha256-VujBvX5VyT2pxqpXI4HaK4nEtT8ClniuppZjBfi9CLg=",
+      "System.Linq.wasm": "sha256-ZGH+CCLxboloodQnizVSsR1nQSY1d6+5G70sctOApPw=",
+      "System.Memory.wasm": "sha256-XygNCvdlyYvv2d5wa4fxQH7CaAtoyQBjsfyC43HOrVA=",
+      "System.Private.CoreLib.wasm": "sha256-RfQ+wxcTV+dNRo+JHVXp9y8ZSiI09XNlwmbINsyw77s=",
+      "System.Runtime.InteropServices.JavaScript.wasm": "sha256-9WUE6hDgztMe52Wa7aAxOkxK8q5n5bXIbhZopapj2JM=",
+      "System.Runtime.Numerics.wasm": "sha256-68IUAK7cvEjCi5vC8x9BGFh7qJVGevoArH8bp4+eyYo=",
+      "System.Runtime.Serialization.Primitives.wasm": "sha256-wkgllfbsU4oh56AtG5vvqqqotnns++t5Cz3KdDTdFiY=",
+      "System.Text.Encodings.Web.wasm": "sha256-CDqSrvK3wpeZbYwnZdTOBK6Nnr5HIRiUhDwcGzWMsIY=",
+      "System.Text.Json.wasm": "sha256-TNDWmYUYeHfRyPr3imwKXJ4NNP3GKt8K65euLBFA/jg=",
+      "System.Text.RegularExpressions.wasm": "sha256-mPS6cXCkc5SYVob3HTIDU5+zSJxqji+4aGj2UWRI5WY=",
+      "System.Threading.Tasks.Parallel.wasm": "sha256-0xL77aaPmbs0eZNORugXj//wxxktur/4ZDDsxWGTBCI=",
+      "Utility.Core.wasm": "sha256-VQi0FEwssrEGhzOmBXlUKvv82WbANrOcXIJJ1rOph9g=",
+      "aot-instances.wasm": "sha256-Obp5F98Qz12KeOrJulW9k5x0dhTFvl7fSl2QI+FAhZk="
+    },
+    "assembly": {},
+    "coreVfs": {
+      "runtimeconfig.bin": {
+        "supportFiles/0_runtimeconfig.bin": "sha256-65l+4uofoVjFHnghWH/N0CP6P3I+PzGORhkPInxhR3g="
+      }
+    }
+  },
+  "debugLevel": 0,
+  "globalizationMode": "invariant"
+}

@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import * as signalR from '@microsoft/signalr';
 
 export function useSignalR(onProgress: (msg: string) => void, onError: (msg: string) => void) {
+  const isStaticSite = import.meta.env.VITE_STATIC_SITE === 'true';
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const connectionRef = useRef<signalR.HubConnection | null>(null);
 
   useEffect(() => {
+    if (isStaticSite) return; // No server to connect to on static hosting
+
     let disposed = false;
 
     const connection = new signalR.HubConnectionBuilder()

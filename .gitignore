@@ -406,3 +406,9 @@ client/node_modules/
 # RAS mesh workspace data (generated at runtime)
 data/*
 !data/.gitkeep
+
+# Decompiled RAS library source (local reference only)
+RAS2025_Library3_Backup_Claude/
+
+# WASM engine build project (large; WASM bundle in client/public/wasm/ is committed separately)
+src/MeshEngine.Wasm/

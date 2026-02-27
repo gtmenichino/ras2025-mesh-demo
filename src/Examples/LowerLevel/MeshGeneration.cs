@@ -477,7 +477,23 @@ public static class MeshGeneration
         return retn;
     }
 
-    public static MeshResultDto ExtractMeshGeoJson(
+    /// <summary>
+    /// Raw extracted mesh coordinate data — used for streaming serialization.
+    /// </summary>
+    public class MeshRawData
+    {
+        public List<List<double[]>> Cells { get; init; } = new();
+        public List<List<double[]>> Edges { get; init; } = new();
+        public List<double[]> Vertices { get; init; } = new();
+        public List<double[]>? PerimeterRing { get; init; }
+        public int EnhancedEdgeCount { get; init; }
+    }
+
+    /// <summary>
+    /// Extracts raw mesh coordinate data without building GeoJSON objects.
+    /// Use this for streaming serialization via Utf8JsonWriter.
+    /// </summary>
+    public static MeshRawData ExtractMeshRawData(
         Ras.Layers.Geometry geo,
         Func<double, double, double[]>? reproject = null,
         List<Point>? topologyBoundary = null)
@@ -490,40 +506,44 @@ public static class MeshGeneration
 
         var mesh = meshList[0];
 
+        // Pre-reproject all face points once into a cache to avoid redundant GDAL calls
+        var reprojectedFP = new double[mesh.FacePointCount][];
+        for (int i = 0; i < mesh.FacePointCount; i++)
+        {
+            var fp = mesh.FacePoints[i];
+            reprojectedFP[i] = reproject != null
+                ? reproject(fp.Point.X, fp.Point.Y)
+                : new[] { fp.Point.X, fp.Point.Y };
+        }
+
         List<Point>? boundaryRing = null;
-        Dictionary<(int, int), List<double[]>> subPaths = BuildFaceSubPaths(mesh, reproject);
+        Dictionary<(int, int), List<double[]>> subPaths = BuildFaceSubPaths(mesh, reproject, reprojectedFP);
 
         if (topologyBoundary != null && topologyBoundary.Count >= 3)
         {
             boundaryRing = NormalizeBoundaryRing(topologyBoundary);
         }
 
-        var vertices = new List<double[]>();
-        for (int i = 0; i < mesh.FacePointCount; i++)
-        {
-            var fp = mesh.FacePoints[i];
-            vertices.Add(reproject != null
-                ? reproject(fp.Point.X, fp.Point.Y)
-                : new[] { fp.Point.X, fp.Point.Y });
-        }
+        var vertices = new List<double[]>(reprojectedFP);
 
         var edges = new List<List<double[]>>();
+        int enhancedEdgeCount = 0;
         for (int i = 0; i < mesh.FaceCount; i++)
         {
             var face = mesh.Faces[i];
-            var pA = mesh.FacePoints[face.fpA].Point;
-            var pB = mesh.FacePoints[face.fpB].Point;
 
-            if (subPaths.TryGetValue((face.fpA, face.fpB), out var edgePath))
+            if (TryGetSubPath(subPaths, face.fpA, face.fpB, out var edgePath))
             {
                 edges.Add(edgePath);
+                if (edgePath.Count > 2)
+                    enhancedEdgeCount++;
             }
             else
             {
                 edges.Add(new List<double[]>
                 {
-                    reproject != null ? reproject(pA.X, pA.Y) : new[] { pA.X, pA.Y },
-                    reproject != null ? reproject(pB.X, pB.Y) : new[] { pB.X, pB.Y }
+                    reprojectedFP[face.fpA],
+                    reprojectedFP[face.fpB]
                 });
             }
         }
@@ -534,23 +554,16 @@ public static class MeshGeneration
             if (mesh.CellIsVirtual(i))
                 continue;
 
-            Point[] corners = mesh.CellCornerPoints(i, false);
             var facePointIndices = mesh.CellFacePoints(i);
             var ring = new List<double[]>();
 
-            for (int c = 0; c < corners.Length; c++)
+            for (int c = 0; c < facePointIndices.Count; c++)
             {
-                var ptA = corners[c];
-                ring.Add(reproject != null
-                    ? reproject(ptA.X, ptA.Y)
-                    : new[] { (double)ptA.X, (double)ptA.Y });
-
-                if (facePointIndices.Count != corners.Length)
-                    continue;
-
                 int fpIdxA = facePointIndices[c];
+                ring.Add(reprojectedFP[fpIdxA]);
+
                 int fpIdxB = facePointIndices[(c + 1) % facePointIndices.Count];
-                if (subPaths.TryGetValue((fpIdxA, fpIdxB), out var cellPath) && cellPath.Count > 2)
+                if (TryGetSubPath(subPaths, fpIdxA, fpIdxB, out var cellPath) && cellPath.Count > 2)
                 {
                     for (int v = 1; v < cellPath.Count - 1; v++)
                         ring.Add(cellPath[v]);
@@ -560,13 +573,35 @@ public static class MeshGeneration
             cells.Add(ring);
         }
 
-        var result = MeshToGeoJsonConverter.Convert(cells, edges, vertices);
-
+        List<double[]>? perimeterRing = null;
         if (boundaryRing != null && boundaryRing.Count >= 3)
         {
-            var perimeterRing = boundaryRing.Select(p =>
+            perimeterRing = boundaryRing.Select(p =>
                 reproject != null ? reproject(p.X, p.Y) : new[] { p.X, p.Y }).ToList();
-            perimeterRing.Add(new[] { perimeterRing[0][0], perimeterRing[0][1] });
+        }
+
+        return new MeshRawData
+        {
+            Cells = cells,
+            Edges = edges,
+            Vertices = vertices,
+            PerimeterRing = perimeterRing,
+            EnhancedEdgeCount = enhancedEdgeCount
+        };
+    }
+
+    public static MeshResultDto ExtractMeshGeoJson(
+        Ras.Layers.Geometry geo,
+        Func<double, double, double[]>? reproject = null,
+        List<Point>? topologyBoundary = null)
+    {
+        var raw = ExtractMeshRawData(geo, reproject, topologyBoundary);
+        var result = MeshToGeoJsonConverter.Convert(raw.Cells, raw.Edges, raw.Vertices);
+
+        if (raw.PerimeterRing != null && raw.PerimeterRing.Count >= 3)
+        {
+            var ring = new List<double[]>(raw.PerimeterRing);
+            ring.Add(new[] { ring[0][0], ring[0][1] });
 
             result.Perimeter = new GeoJsonFeatureCollection
             {
@@ -577,7 +612,7 @@ public static class MeshGeneration
                         Geometry = new GeoJsonGeometry
                         {
                             Type = "Polygon",
-                            Coordinates = new[] { perimeterRing.ToArray() }
+                            Coordinates = new[] { ring.ToArray() }
                         },
                         Properties = new Dictionary<string, object?>()
                     }
@@ -605,23 +640,69 @@ public static class MeshGeneration
         return normalized;
     }
 
+    /// <summary>
+    /// Looks up a sub-path in either (fpA, fpB) or (fpB, fpA) direction,
+    /// reversing on demand to avoid storing duplicate reversed copies.
+    /// </summary>
+    private static bool TryGetSubPath(
+        Dictionary<(int, int), List<double[]>> subPaths,
+        int fpA, int fpB,
+        out List<double[]> path)
+    {
+        if (subPaths.TryGetValue((fpA, fpB), out path!))
+            return true;
+
+        if (subPaths.TryGetValue((fpB, fpA), out var reversed))
+        {
+            path = new List<double[]>(reversed);
+            path.Reverse();
+            return true;
+        }
+
+        path = null!;
+        return false;
+    }
+
     private static Dictionary<(int, int), List<double[]>> BuildFaceSubPaths(
         Mesh mesh,
-        Func<double, double, double[]>? reproject)
+        Func<double, double, double[]>? reproject,
+        double[][] reprojectedFP)
     {
+        // Identify boundary faces: faces referenced by only one non-virtual cell.
+        // Interior faces (between two real cells) are always straight lines and
+        // never need FacePolyline or ReprojectPathAdaptive — a massive speedup
+        // (e.g. 100K faces → ~500 boundary faces to process).
+        var faceCellCount = new int[mesh.FaceCount];
+        for (int i = 0; i < mesh.CellCount; i++)
+        {
+            if (mesh.CellIsVirtual(i))
+                continue;
+            var cellFaces = mesh.Cells[i].Faces.Span;
+            for (int j = 0; j < cellFaces.Length; j++)
+            {
+                int fIdx = cellFaces[j];
+                if (fIdx >= 0 && fIdx < faceCellCount.Length)
+                    faceCellCount[fIdx]++;
+            }
+        }
+
         var subPaths = new Dictionary<(int, int), List<double[]>>();
 
         for (int f = 0; f < mesh.FaceCount; f++)
         {
-            var face = mesh.Faces[f];
-            var path = BuildProjectedFacePath(mesh, f, face.fpA, face.fpB, reproject);
-            if (path.Count < 2)
+            // Skip interior faces — they are straight lines between face points
+            if (faceCellCount[f] >= 2)
                 continue;
 
+            var face = mesh.Faces[f];
+            var path = BuildProjectedFacePath(mesh, f, face.fpA, face.fpB, reproject, reprojectedFP);
+
+            // Skip straight faces (2 points) — the edge fallback already handles them
+            if (path.Count <= 2)
+                continue;
+
+            // Store only the canonical (fpA, fpB) direction; TryGetSubPath handles reversal
             subPaths[(face.fpA, face.fpB)] = path;
-            var reversed = new List<double[]>(path);
-            reversed.Reverse();
-            subPaths[(face.fpB, face.fpA)] = reversed;
         }
 
         return subPaths;
@@ -632,7 +713,8 @@ public static class MeshGeneration
         int faceIndex,
         int fpStart,
         int fpEnd,
-        Func<double, double, double[]>? reproject)
+        Func<double, double, double[]>? reproject,
+        double[][] reprojectedFP)
     {
         var fallbackStart = mesh.FacePoints[fpStart].Point;
         var fallbackEnd = mesh.FacePoints[fpEnd].Point;
@@ -655,8 +737,9 @@ public static class MeshGeneration
             ? ReprojectPathAdaptive(sourcePts, reproject)
             : sourcePts.Select(p => new[] { p.X, p.Y }).ToList();
 
-        var startXY = reproject != null ? reproject(fallbackStart.X, fallbackStart.Y) : new[] { fallbackStart.X, fallbackStart.Y };
-        var endXY = reproject != null ? reproject(fallbackEnd.X, fallbackEnd.Y) : new[] { fallbackEnd.X, fallbackEnd.Y };
+        // Use cached reprojected endpoints instead of re-calling reproject
+        var startXY = reprojectedFP[fpStart];
+        var endXY = reprojectedFP[fpEnd];
 
         double forward = DistSq(projected[0], startXY) + DistSq(projected[^1], endXY);
         double reverse = DistSq(projected[0], endXY) + DistSq(projected[^1], startXY);
@@ -666,8 +749,8 @@ public static class MeshGeneration
         return projected;
     }
 
-    private const int MaxReprojectSubdivisionDepth = 10;
-    private const double ReprojectMidpointToleranceDeg = 1e-6;
+    private const int MaxReprojectSubdivisionDepth = 6;
+    private const double ReprojectMidpointToleranceDeg = 1e-5;
 
     private static List<double[]> ReprojectPathAdaptive(
         IReadOnlyList<Point> sourcePts,
@@ -733,9 +816,10 @@ public static class MeshGeneration
     }
 
     /// <summary>
-    /// Full mesh generation service method — takes DTOs, produces GeoJSON result.
+    /// Shared mesh computation logic — returns project, geometry, boundary and raw data.
+    /// Used by both the DTO-based and streaming endpoints.
     /// </summary>
-    public static async Task<MeshResultDto> ComputeMeshFromRequestAsync(
+    public static async Task<(MeshRawData RawData, string MeshId)> ComputeMeshRawAsync(
         ComputeMeshRequest request,
         Action<string> progressCallback,
         CancellationToken cancellationToken = default)
@@ -763,11 +847,6 @@ public static class MeshGeneration
             var arcLookup = request.Arcs.ToDictionary(a => a.Id);
             var orderedArcDtos = region.ArcIds.Select(id => arcLookup[id]).ToList();
 
-            // Project WGS84 (lon, lat) → user's projection
-            // Densify arcs first: add intermediate WGS84 points along each segment
-            // so the projected boundary closely follows the map-drawn boundary.
-            // Without this, straight lines on the map become curves in the projected
-            // CRS, causing the mesh to "cut corners" at sharp polygon vertices.
             var arcs = orderedArcDtos.Select(a =>
             {
                 var projectedPts = new List<Point>();
@@ -776,7 +855,6 @@ public static class MeshGeneration
                 {
                     if (i < coords.Count - 1)
                     {
-                        // Interpolate intermediate WGS84 points along this segment
                         double lon0 = coords[i][0], lat0 = coords[i][1];
                         double lon1 = coords[i + 1][0], lat1 = coords[i + 1][1];
                         double dlon = lon1 - lon0;
@@ -794,7 +872,6 @@ public static class MeshGeneration
                     }
                     else
                     {
-                        // Last vertex
                         var pt = Projector.TransformPoint(wgs84, userProj, new Point(coords[i][0], coords[i][1]));
                         projectedPts.Add(new Point(pt.X, pt.Y));
                     }
@@ -802,11 +879,9 @@ public static class MeshGeneration
                 return new Polyline(projectedPts.ToArray());
             }).ToList();
 
-            // Convert cell sizes from UI units to projection units
             float constantSize = request.Metadata.ConstantSize * sizeFactor;
             float secondarySize = request.Metadata.SecondaryConstantSize * sizeFactor;
 
-            // Build ordered arc metadata list matching chain order from region.ArcIds
             List<ArcMetadataDto?>? orderedArcMeta = null;
             if (request.ArcMetadata != null)
             {
@@ -855,26 +930,58 @@ public static class MeshGeneration
 
         progressCallback("Mesh computation complete. Converting to GeoJSON...");
 
-        // Extract mesh and reproject from user's projection back to WGS84
-        var result = ExtractMeshGeoJson(geo, (x, y) =>
+        var rawData = ExtractMeshRawData(geo, (x, y) =>
         {
             var wgs84Pt = Projector.TransformPoint(userProj, wgs84, new Point(x, y));
             return new[] { wgs84Pt.X, wgs84Pt.Y };
         }, boundaryRing);
-        result.MeshId = Guid.NewGuid().ToString("N")[..8];
 
-        int enhancedEdgeCount = 0;
-        foreach (var feature in result.Edges.Features)
-        {
-            if (feature.Geometry.Coordinates is double[][] edgeCoords && edgeCoords.Length > 2)
-                enhancedEdgeCount++;
-        }
-        progressCallback($"Face enhancement: {enhancedEdgeCount} edges include intermediate face vertices.");
+        var meshId = Guid.NewGuid().ToString("N")[..8];
+
+        progressCallback($"Face enhancement: {rawData.EnhancedEdgeCount} edges include intermediate face vertices.");
 
         // Store project + geometry + projection code for per-mesh downloads
-        StoreMesh(result.MeshId, project, geo, projectionCode);
+        StoreMesh(meshId, project, geo, projectionCode);
 
-        progressCallback($"Mesh generated: {result.CellCount} cells, {result.FaceCount} faces, {result.FacePointCount} vertices");
+        progressCallback($"Mesh generated: {rawData.Cells.Count} cells, {rawData.Edges.Count} faces, {rawData.Vertices.Count} vertices");
+
+        return (rawData, meshId);
+    }
+
+    /// <summary>
+    /// Full mesh generation service method — takes DTOs, produces GeoJSON result.
+    /// Kept for backward compatibility with non-streaming callers.
+    /// </summary>
+    public static async Task<MeshResultDto> ComputeMeshFromRequestAsync(
+        ComputeMeshRequest request,
+        Action<string> progressCallback,
+        CancellationToken cancellationToken = default)
+    {
+        var (rawData, meshId) = await ComputeMeshRawAsync(request, progressCallback, cancellationToken);
+        var result = MeshToGeoJsonConverter.Convert(rawData.Cells, rawData.Edges, rawData.Vertices);
+        result.MeshId = meshId;
+
+        if (rawData.PerimeterRing != null && rawData.PerimeterRing.Count >= 3)
+        {
+            var ring = new List<double[]>(rawData.PerimeterRing);
+            ring.Add(new[] { ring[0][0], ring[0][1] });
+
+            result.Perimeter = new GeoJsonFeatureCollection
+            {
+                Features = new List<GeoJsonFeature>
+                {
+                    new GeoJsonFeature
+                    {
+                        Geometry = new GeoJsonGeometry
+                        {
+                            Type = "Polygon",
+                            Coordinates = new[] { ring.ToArray() }
+                        },
+                        Properties = new Dictionary<string, object?>()
+                    }
+                }
+            };
+        }
 
         return result;
     }

@@ -4,12 +4,25 @@ interface Props {
   canCompute: boolean;
   hasProjection: boolean;
   onToggleDraw: () => void;
-  onCompute: () => void;
-  connectionStatus: string | null;
+  onComputeWasm: () => void;
+  onComputeServer: () => void;
+  wasmReady: boolean;
+  serverConnected: boolean;
 }
 
-export function Toolbar({ isDrawing, isComputing, canCompute, hasProjection, onToggleDraw, onCompute, connectionStatus }: Props) {
-  const computeEnabled = canCompute && hasProjection && !isComputing;
+export function Toolbar({
+  isDrawing,
+  isComputing,
+  canCompute,
+  hasProjection,
+  onToggleDraw,
+  onComputeWasm,
+  onComputeServer,
+  wasmReady,
+  serverConnected,
+}: Props) {
+  const wasmEnabled = wasmReady && canCompute && hasProjection && !isComputing;
+  const serverEnabled = serverConnected && canCompute && hasProjection && !isComputing;
 
   return (
     <div
@@ -42,32 +55,79 @@ export function Toolbar({ isDrawing, isComputing, canCompute, hasProjection, onT
       </button>
 
       <button
-        onClick={onCompute}
-        disabled={!computeEnabled}
-        title={!hasProjection ? 'Set a projection first' : !canCompute ? 'Draw a closed region first' : ''}
+        onClick={onComputeWasm}
+        disabled={!wasmEnabled}
+        title={
+          !hasProjection
+            ? 'Set a projection first'
+            : !canCompute
+              ? 'Draw a closed region first'
+              : !wasmReady
+                ? 'WASM engine loading...'
+                : ''
+        }
         style={{
           padding: '6px 16px',
-          backgroundColor: computeEnabled ? '#27ae60' : '#95a5a6',
+          backgroundColor: wasmEnabled ? '#27ae60' : '#95a5a6',
           color: '#fff',
           border: 'none',
           borderRadius: 4,
-          cursor: computeEnabled ? 'pointer' : 'not-allowed',
+          cursor: wasmEnabled ? 'pointer' : 'not-allowed',
         }}
       >
-        {isComputing ? 'Computing...' : 'Compute Mesh'}
+        {isComputing ? 'Computing...' : 'Compute (WASM)'}
+      </button>
+
+      <button
+        onClick={onComputeServer}
+        disabled={!serverEnabled}
+        title={
+          !hasProjection
+            ? 'Set a projection first'
+            : !canCompute
+              ? 'Draw a closed region first'
+              : !serverConnected
+                ? 'Server not connected'
+                : ''
+        }
+        style={{
+          padding: '6px 16px',
+          backgroundColor: serverEnabled ? '#2980b9' : '#95a5a6',
+          color: '#fff',
+          border: 'none',
+          borderRadius: 4,
+          cursor: serverEnabled ? 'pointer' : 'not-allowed',
+        }}
+      >
+        {isComputing ? 'Computing...' : 'Compute (Server)'}
       </button>
 
       <div style={{ flex: 1 }} />
 
-      <div
-        style={{
-          width: 10,
-          height: 10,
-          borderRadius: '50%',
-          backgroundColor: connectionStatus ? '#2ecc71' : '#e74c3c',
-        }}
-        title={connectionStatus ? 'Connected' : 'Disconnected'}
-      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          style={{
+            width: 10,
+            height: 10,
+            borderRadius: '50%',
+            backgroundColor: wasmReady ? '#2ecc71' : '#e74c3c',
+          }}
+          title={wasmReady ? 'WASM Engine Ready' : 'WASM Engine Loading...'}
+        />
+        <span style={{ fontSize: 11, opacity: 0.7 }}>WASM</span>
+
+        <div
+          style={{
+            width: 10,
+            height: 10,
+            borderRadius: '50%',
+            backgroundColor: serverConnected ? '#2ecc71' : '#e74c3c',
+            marginLeft: 8,
+          }}
+          title={serverConnected ? 'Server Connected' : 'Server Disconnected'}
+        />
+        <span style={{ fontSize: 11, opacity: 0.7 }}>Server</span>
+      </div>
     </div>
   );
 }
